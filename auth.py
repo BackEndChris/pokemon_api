@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
 import re
 
-from jose import jwt, JWTError
+import jwt
+from jwt.exceptions import InvalidTokenError
 from fastapi import HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy import text
@@ -25,7 +26,7 @@ def create_access_token(user_id: int):
 
 def decode_access_token(token: str):
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM], options={"require_exp": True, "require_sub": True})
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM], options={"require": ["exp", "sub"]})
         subject = payload.get("sub")
         if not isinstance(subject, str) or not re.fullmatch(r"[1-9][0-9]{0,9}", subject):
             raise unauthorized()
@@ -33,7 +34,7 @@ def decode_access_token(token: str):
         if user_id > 2147483647:
             raise unauthorized()
         return user_id
-    except (JWTError, ValueError, TypeError):
+    except (InvalidTokenError, ValueError, TypeError):
         raise unauthorized() from None
 
 

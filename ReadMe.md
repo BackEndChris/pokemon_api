@@ -2,6 +2,14 @@
 
 A backend portfolio project built with FastAPI and PostgreSQL.
 
+**Status: finished as a CRUD-fundamentals showcase.** It is meant to be cloned and
+run locally, not hosted. It has no frontend (use Swagger UI at `/docs`), no Docker
+setup and no CI. See [Known limitations](#known-limitations) and
+[Development history](#development-history).
+
+Quick start: [Configuration and running locally](#configuration-and-running-locally),
+then [Safe database testing](#safe-database-testing) to run the test suite.
+
 The API allows users to register, log in, create Pokémon-style creatures, automatically calculate stats and moves, upload images, and manage only the Pokémon they own.
 
 ## Features
@@ -17,7 +25,6 @@ The API allows users to register, log in, create Pokémon-style creatures, autom
 - Configurable rate limits
 - Automatic stat calculation
 - Automatic move assignment
-- Image uploads
 - PostgreSQL database
 - Alembic database migrations
 - Swagger/OpenAPI documentation
@@ -30,29 +37,40 @@ The API allows users to register, log in, create Pokémon-style creatures, autom
 - SQLAlchemy
 - Pydantic
 - Alembic
-- JWT
-- bcrypt
+- JWT (PyJWT)
+- bcrypt (passlib)
+- Pillow (image verification)
+- pytest
 
 ## Project Structure
 
 ```text
 Pokemon API/
 ├── alembic/
-│   └── versions/
-├── uploads/
-├── auth.py
-├── auth_routes.py
-├── database.py
-├── main.py
-├── moves.py
-├── pokemon_routes.py
-├── routes.py
-├── schemas.py
-├── stats.py
+│   └── versions/         # ordered schema migrations
+├── tests/                # pytest suite (needs a disposable test database)
+├── uploads/              # created at runtime; git-ignored
+├── auth.py               # JWT creation/validation, current-user lookup
+├── auth_routes.py        # /register and /login
+├── config.py             # fail-fast environment configuration
+├── database.py           # SQLAlchemy engine
+├── error_handlers.py     # JSON error responses without echoed secrets
+├── image_storage.py      # verified, re-encoded image uploads and cleanup
+├── main.py               # application assembly
+├── moves.py              # move catalogue and learning rules
+├── pokemon_routes.py     # Pokémon CRUD, pagination, image upload
+├── rate_limits.py        # in-process sliding-window limits
+├── request_limits.py     # request-body size limits
+├── routes.py             # root endpoint
+├── schemas.py            # Pydantic models and input validation
+├── stats.py              # stat generation and level growth
+├── test_safety.py        # guards that stop tests touching the real database
 ├── requirements.txt
+├── .env.example          # copy to .env
+├── .env.test.example     # copy to .env.test
 ├── alembic.ini
 ├── .gitignore
-└── README.md
+└── ReadMe.md
 ```
 
 ## Pokemon stats
@@ -112,45 +130,71 @@ Move powers are stored for future use; no battle mechanics are implemented.
 
 ## Database migrations
 
-Apply migrations before starting the updated API:
+Apply migrations before starting the API (a fresh database needs them all):
 
 ```powershell
 python -m alembic upgrade head
 ```
 
-The special-stats migration adds `special_attack` and `special_defense`.
-For existing Pokemon, it fills these using the type base plus `level * 2`,
-without randomness, and preserves the four existing stats.
+The migrations in `alembic/versions/`, in order:
 
-The following move-catalogue migration seeds all 54 moves, preserving existing
-move records and learned assignments. Existing Pokemon receive any missing
-starter move, without rerolling their past levels. Their next level increase
-begins rolling for eligible, unlearned moves.
-
-The next migration adds five more moves per type (90 additional records),
-bringing the catalogue to 144. It preserves existing Pokemon and learned moves;
-the new moves become eligible on future level gains without rerolling past levels.
+1. **Initial schema:** the `users`, `pokemons`, `moves` and `pokemon_moves` tables.
+2. **Special stats:** adds `special_attack` and `special_defense`. For Pokémon
+   that already existed, it fills these using the type base plus `level * 2`,
+   without randomness, and preserves the four existing stats.
+3. **Move catalogue:** seeds 54 moves, preserving existing move records and
+   learned assignments. Existing Pokémon receive any missing starter move,
+   without rerolling their past levels. Their next level increase begins rolling
+   for eligible, unlearned moves.
+4. **Expanded move pool:** adds five more moves per type (90 additional records),
+   bringing the catalogue to 144. Existing Pokémon and learned moves are preserved;
+   the new moves become eligible on future level gains without rerolling past levels.
+5. **Case-insensitive usernames:** described under
+   [Input validation and authentication](#input-validation-and-authentication).
 
 ## Configuration and running locally
 
-Use Python 3.13 and install dependencies:
+Prerequisites: Python 3.13 and a running PostgreSQL server you can create
+databases on.
+
+Create a virtual environment and install dependencies:
 
 ```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
 
-Create an ignored `.env` file in the project root:
+Create the application database (adjust the user as needed):
+
+```powershell
+psql -U postgres -c "CREATE DATABASE pokemon_api;"
+```
+
+Copy the template to an ignored `.env` file in the project root and fill in
+your values:
+
+```powershell
+Copy-Item .env.example .env
+```
 
 ```dotenv
 DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/pokemon_api
 SECRET_KEY=YOUR_RANDOM_SECRET
 ```
 
+To generate a suitable secret:
+
+```powershell
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
 Both values must be explicitly configured and nonblank. `DATABASE_URL` must
 parse as a PostgreSQL URL with a database name. Startup fails early with the
 configuration field name, without printing its value. Existing nonblank JWT
 keys remain compatible; use a random secret with at least 32 bytes for new
-installations. Changing the key invalidates previously issued tokens.
+installations (PyJWT logs an `InsecureKeyLengthWarning` for shorter HMAC keys but
+still accepts them). Changing the key invalidates previously issued tokens.
 Percent-encode special characters in database URL credentials.
 
 Apply migrations, then run the app directly without trusting proxy headers:
@@ -312,7 +356,13 @@ Tests **truncate users, Pokemon, and learned assignments**. They require a
 separate disposable database. Prefer a dedicated database role that has no
 write access to the application database.
 
-Create `pokemon_api_test` separately and an ignored `.env.test` file:
+Create `pokemon_api_test` separately, then copy `.env.test.example` to an
+ignored `.env.test` file and fill in your values:
+
+```powershell
+psql -U postgres -c "CREATE DATABASE pokemon_api_test;"
+Copy-Item .env.test.example .env.test
+```
 
 ```dotenv
 DATABASE_URL=postgresql://TEST_USER:TEST_PASSWORD@localhost:5432/pokemon_api_test
@@ -337,6 +387,8 @@ Only after verification succeeds, run the tests:
 python -m pytest -q
 ```
 
+The suite needs no external services beyond the two PostgreSQL databases.
+
 Pytest repeats the configuration check before importing the app. Immediately
 before each TRUNCATE, it verifies both the engine URL and PostgreSQL's actual
 `current_database()` against the explicitly approved test configuration.
@@ -354,3 +406,47 @@ and test-database safeguards.
 Technical references: [Pydantic email validation](https://docs.pydantic.dev/latest/api/networks/#pydantic.networks.EmailStr),
 [Pillow image verification](https://pillow.readthedocs.io/en/stable/reference/Image.html),
 and [PostgreSQL expression indexes](https://www.postgresql.org/docs/current/indexes-expressional.html).
+
+## Dependency audit
+
+Dependencies are pinned in `requirements.txt`. To check them against known
+vulnerabilities (the same command runs weekly in
+`.github/workflows/dependency-audit.yml`):
+
+```powershell
+python -m pip install pip-audit
+python -m pip_audit -r requirements.txt
+```
+
+Authentication uses [PyJWT](https://pyjwt.readthedocs.io/) with an explicitly
+pinned `HS256` algorithm. `passlib` is no longer actively maintained; it works
+with the pinned `bcrypt` release, but a future version of this project would
+move to a maintained hashing library.
+
+## Known limitations
+
+- No frontend, Docker setup or CI test pipeline; Swagger UI at `/docs` is the interface.
+- Rate limits are in-process: they reset on restart and are not shared across workers
+  or servers. Behind a reverse proxy, source-based limits need a trusted-proxy setup.
+- Access tokens last 30 minutes. There is no refresh token, logout or revocation, and
+  no password-reset endpoint.
+- Image files and database changes are not one atomic system; an unlucky failure can
+  leave an unreferenced file in `uploads/` (see [Image uploads and cleanup](#image-uploads-and-cleanup)).
+- Moves are stored with power values, but no battle mechanics are implemented.
+- Stats, move levels and probabilities are simplified rules for this project, not
+  official Pokémon data.
+
+## Development history
+
+The first commit (9 September 2026) already contained a working API, so the short
+Git history understates how long the project took: it was developed before Git was
+used for it. A better record of how the project grew is the ordered migration chain
+in `alembic/versions/` (initial schema, special stats, the move catalogue and its
+expansion, case-insensitive usernames) and the sections above on validation, rate
+limiting and uploads.
+
+| Date | Commit | Milestone |
+| --- | --- | --- |
+| 2026-09-09 | `f07ff36` | Working FastAPI and PostgreSQL CRUD API with registration, login, JWT authentication and ownership checks |
+| 2026-10-26 | `936f894` | Special stats, the move catalogue and its expansion (three migrations), plus tests for stats, moves and migrations |
+| 2026-10-26 | `aa38987` | Hardening before the first GitHub push: fail-fast configuration, rate limits, request-size limits, verified image uploads, case-insensitive usernames, safe-test-database guards and security tests |

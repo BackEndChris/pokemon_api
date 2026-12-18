@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, OperationalError
 
@@ -228,3 +228,16 @@ def test_programming_errors_remain_server_errors(monkeypatch, caplog):
     assert response.status_code == 500
     assert response.json() == {"detail": "Internal server error"}
     assert "private-internal-detail" not in response.text + caplog.text
+
+
+@pytest.mark.parametrize("algorithm", ["HS384", "HS512"])
+def test_token_signed_with_another_algorithm_is_rejected(algorithm):
+    claims = {"sub": "1", "exp": datetime.now(timezone.utc) + timedelta(minutes=1)}
+    token = jwt.encode(claims, SECRET_KEY, algorithm=algorithm)
+    assert client.get("/my-pokemon", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_unsigned_token_is_rejected():
+    claims = {"sub": "1", "exp": datetime.now(timezone.utc) + timedelta(minutes=1)}
+    token = jwt.encode(claims, None, algorithm="none")
+    assert client.get("/my-pokemon", headers={"Authorization": f"Bearer {token}"}).status_code == 401
