@@ -4,7 +4,7 @@ A backend portfolio project built with FastAPI and PostgreSQL.
 
 **Status: finished as a CRUD-fundamentals showcase.** It is meant to be cloned and
 run locally, not hosted. It has no frontend (use Swagger UI at `/docs`), no Docker
-setup and no CI. See [Known limitations](#known-limitations) and
+setup and no CI test pipeline; GitHub Actions only audits dependencies. See [Known limitations](#known-limitations) and
 [Development history](#development-history).
 
 Quick start: [Configuration and running locally](#configuration-and-running-locally),
@@ -42,10 +42,29 @@ The API allows users to register, log in, create Pokémon-style creatures, autom
 - Pillow (image verification)
 - pytest
 
+## API endpoints
+
+| Method | Path | Authentication | Purpose |
+| --- | --- | --- | --- |
+| GET | `/` | None | Welcome message |
+| POST | `/register` | None | Create an account |
+| POST | `/login` | None | Get an access token (JSON body) |
+| GET | `/pokemon` | None | List all Pokemon, paginated |
+| GET | `/pokemon/{pokemon_id}` | None | One Pokemon, including its moves |
+| GET | `/my-pokemon` | Bearer | List your own Pokemon, paginated |
+| POST | `/pokemon` | Bearer | Create a Pokemon |
+| PUT | `/pokemon/{pokemon_id}` | Bearer, owner | Change name or level |
+| DELETE | `/pokemon/{pokemon_id}` | Bearer, owner | Delete a Pokemon |
+| POST | `/pokemon/{pokemon_id}/image` | Bearer, owner | Upload or replace its image |
+
+Uploaded images are served from `/uploads/` **without authentication**. Anyone
+who can reach the server can read them, and the public list and detail
+responses include each image's address. Do not upload private pictures.
+
 ## Project Structure
 
 ```text
-Pokemon API/
+pokemon_api/
 ├── alembic/
 │   └── versions/         # ordered schema migrations
 ├── tests/                # pytest suite (needs a disposable test database)
@@ -157,6 +176,16 @@ The migrations in `alembic/versions/`, in order:
 Prerequisites: Python 3.13 and a running PostgreSQL server you can create
 databases on.
 
+Clone the repository:
+
+```powershell
+git clone https://github.com/BackEndChris/pokemon_api.git
+```
+
+```powershell
+cd pokemon_api
+```
+
 Create a virtual environment and install dependencies:
 
 ```powershell
@@ -197,6 +226,11 @@ installations (PyJWT logs an `InsecureKeyLengthWarning` for shorter HMAC keys bu
 still accepts them). Changing the key invalidates previously issued tokens.
 Percent-encode special characters in database URL credentials.
 
+Optional settings are listed, commented out, in `.env.example`; each must be a
+positive integer. They cover the upload limits (`MAX_UPLOAD_BYTES`,
+`MAX_IMAGE_PIXELS`; see [Image uploads and cleanup](#image-uploads-and-cleanup))
+and the request limits (see [Rate limiting](#rate-limiting)).
+
 Apply migrations, then run the app directly without trusting proxy headers:
 
 ```powershell
@@ -223,7 +257,7 @@ bcrypt hashes are retained, and hashing also explicitly rejects truncation.
 If an old account was originally created with an over-72-byte password,
 bcrypt did not retain its full value: over-limit login is now rejected rather
 than silently reproducing truncation. Such an account needs an explicit
-password reset; no automatic reset endpoint is included in this change.
+password reset; there is no password-reset endpoint.
 
 The username migration creates a unique index on `lower(username)` and does
 not rewrite existing usernames or password hashes. It blocks writes while
@@ -387,7 +421,7 @@ Only after verification succeeds, run the tests:
 python -m pytest -q
 ```
 
-The suite needs no external services beyond the two PostgreSQL databases.
+The suite needs no external services beyond the PostgreSQL test database.
 
 Pytest repeats the configuration check before importing the app. Immediately
 before each TRUNCATE, it verifies both the engine URL and PostgreSQL's actual
